@@ -1,9 +1,12 @@
-name: Build APK
+name: Build APK and Release
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -11,35 +14,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Repo ma RefreshX.zip upload karelu hoy to te unzip kare chhe.
-      # Jo project files seedha upload karya hoy to unzip skip thase.
-      - name: Unzip project (if zip present)
-        run: |
-          if [ -f RefreshX.zip ]; then
-            mkdir -p proj
-            unzip -q -o RefreshX.zip -d proj
-            DIR=$(find proj -maxdepth 3 -name settings.gradle.kts -printf '%h\n' | head -n1)
-          else
-            DIR=$(find . -maxdepth 3 -name settings.gradle.kts -printf '%h\n' | head -n1)
-          fi
-          echo "Project dir: $DIR"
-          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: 8.9
+
+      - name: Extract project zip
+        run: |
+          ZIP=$(ls *.zip | head -n1)
+          echo "Using $ZIP"
+          mkdir -p "$RUNNER_TEMP/src"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/src"
+          SETTINGS=$(find "$RUNNER_TEMP/src" -name settings.gradle.kts | head -n1)
+          echo "PROJ=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
 
       - name: Build release APK
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: gradle assembleRelease --no-daemon --stacktrace
+        run: |
+          cd "$PROJ"
+          gradle assembleRelease --no-daemon
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: RefreshX-apk
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+      - name: Collect APK
+        run: |
+          cp "$PROJ"/app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/HzForce-v${{ github.run_number }}.apk"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ github.run_number }}" \
+            "HzForce-v${{ github.run_number }}.apk" \
+            --title "Hz Force v${{ github.run_number }}" \
+            --notes "Auto-built APK (build #${{ github.run_number }})"
